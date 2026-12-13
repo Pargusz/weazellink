@@ -8,7 +8,7 @@
       "$id": {
         ".write": "auth != null && !data.exists() && newData.exists()",
         ".validate": "newData.hasChildren(['url', 'name', 'type', 'size', 'createdAt', 'uid'])",
-        "url": { ".validate": "newData.isString() && newData.val().beginsWith('https://firebasestorage.googleapis.com/v0/b/weazellink.firebasestorage.app/')" },
+        "url": { ".validate": "newData.isString() && newData.val().beginsWith('https://res.cloudinary.com/')" },
         "name": { ".validate": "newData.isString() && newData.val().length <= 200" },
         "type": { ".validate": "newData.isString() && newData.val().matches(/^(image|video)\\//)" },
         "size": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 104857600" },
