@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WeazelLink</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e8eaf0; --muted:#8b93a7; --accent:#e5484d; --ok:#30a46c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { margin:0 0 4px; font-size: 26px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  #drop { border: 2px dashed var(--line); border-radius: 14px; padding: 40px 16px; text-align:center; cursor:pointer; background:var(--card); transition: .15s; }
+  #drop.over { border-color: var(--accent); background:#1f1418; }
+  #drop b { display:block; font-size:18px; margin-bottom:6px; }
+  #drop small { color: var(--muted); }
+  #status { margin: 12px 0; color: var(--muted); min-height: 20px; }
+  .item { display:flex; gap:12px; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px; margin-top:10px; }
+  .thumb { width:72px; height:72px; flex:none; border-radius:8px; object-fit:cover; background:#000; }
+  .info { flex:1; min-width:0; }
+  .name { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .meta { font-size:12px; color:var(--muted); margin:2px 0 6px; }
+  .link { width:100%; font: 12px ui-monospace, Consolas, monospace; background:#0b0d11; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  .bar { height:6px; background:#0b0d11; border-radius:4px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background:var(--accent); transition: width .1s; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:9px 14px; font-weight:600; cursor:pointer; flex:none; }
+  button.ok { background: var(--ok); }
+  h2 { font-size:16px; margin:32px 0 4px; color: var(--muted); font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Weazel<span>Link</span></h1>
+  <p class="sub">Görsel veya video yükle, kalıcı linki kopyala, oyunda galeriye ekle.</p>
+
+  <label id="drop">
+    <b>Dosyaları buraya sürükle ya da tıkla</b>
+    <small>Görsel ve video · dosya başına en fazla 100 MB · Ctrl+V ile yapıştırabilirsin</small>
+    <input id="file" type="file" accept="image/*,video/*" multiple hidden>
+  </label>
+  <div id="status">Bağlanıyor…</div>
+
+  <div id="current"></div>
+
+  <h2>Son yüklenenler</h2>
+  <div id="history"></div>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getStorage, ref as sRef, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+import { getDatabase, ref as dRef, set, query, orderByChild, limitToLast, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyClu53KgDH8V-IePXfY7DIDfdA5pdEgrGw",
+  authDomain: "weazellink.firebaseapp.com",
+  databaseURL: "https://weazellink-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "weazellink",
+  storageBucket: "weazellink.firebasestorage.app",
+  messagingSenderId: "89586186014",
+  appId: "1:89586186014:web:070973380a59e113b33b0f",
+  measurementId: "G-F7HF727HT1"
+};
+
+const MAX = 100 * 1024 * 1024;
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const storage = getStorage(app);
+const db = getDatabase(app);
+
+const $ = (id) => document.getElementById(id);
+const status = (t) => $("status").textContent = t;
+let ready = false;
+
+onAuthStateChanged(auth, (user) => {
+  if (user) { ready = true; status("Hazır. Dosya seçebilirsin."); loadHistory(); }
+});
+signInAnonymously(auth).catch((e) => status("Giriş hatası: " + e.code + " (Firebase'de Anonymous girişi açık mı?)"));
+
+const fmtSize = (b) => b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.ceil(b / 1024) + " KB";
+
+function card(file, url, type) {
+  const el = document.createElement("div");
+  el.className = "item";
+  const isVideo = (type || file?.type || "").startsWith("video");
+  const thumb = document.createElement(isVideo ? "video" : "img");
+  thumb.className = "thumb";
+  if (isVideo) { thumb.muted = true; thumb.preload = "metadata"; }
+  thumb.src = url || URL.createObjectURL(file);
+  el.innerHTML = `<div class="info"><div class="name"></div><div class="meta"></div><div class="bar"><i></i></div></div><button>Kopyala</button>`;
+  el.prepend(thumb);
+  el.querySelector("button").style.display = "none";
+  return el;
+}
+
+function finish(el, url, name, meta) {
+  el.querySelector(".name").textContent = name;
+  el.querySelector(".meta").textContent = meta;
+  const bar = el.querySelector(".bar");
+  const input = document.createElement("input");
+  input.className = "link"; input.readOnly = true; input.value = url;
+  input.onclick = () => input.select();
+  bar.replaceWith(input);
+  const btn = el.querySelector("button");
+  btn.style.display = "";
+  btn.onclick = async () => {
+    await navigator.clipboard.writeText(url);
+    btn.textContent = "Kopyalandı"; btn.classList.add("ok");
+    setTimeout(() => { btn.textContent = "Kopyala"; btn.classList.remove("ok"); }, 1500);
+  };
+}
+
+function upload(file) {
+  if (!ready) return status("Henüz bağlanılmadı, biraz bekle.");
+  if (!/^(image|video)\//.test(file.type)) return status(file.name + ": sadece görsel/video yüklenebilir.");
+  if (file.size > MAX) return status(file.name + ": 100 MB sınırını aşıyor.");
+
+  const ext = (file.name.split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const path = `uploads/${id}.${ext}`;
+
+  const el = card(file);
+  el.querySelector(".name").textContent = file.name;
+  el.querySelector(".meta").textContent = fmtSize(file.size) + " · yükleniyor…";
+  $("current").prepend(el);
+
+  const task = uploadBytesResumable(sRef(storage, path), file, { contentType: file.type, cacheControl: "public, max-age=31536000" });
+  task.on("state_changed",
+    (s) => el.querySelector(".bar i").style.width = (s.bytesTransferred / s.totalBytes * 100) + "%",
+    (e) => { el.querySelector(".meta").textContent = "Hata: " + e.code; },
+    async () => {
+      const url = await getDownloadURL(task.snapshot.ref);
+      finish(el, url, file.name, fmtSize(file.size) + " · yüklendi");
+      await navigator.clipboard?.writeText(url).catch(() => {});
+      status("Yüklendi, link panoya kopyalandı.");
+      set(dRef(db, "uploads/" + id), {
+        url, name: file.name.slice(0, 200), type: file.type, size: file.size,
+        createdAt: Date.now(), uid: auth.currentUser.uid
+      }).catch((e) => console.warn("Kayıt hatası", e));
+    });
+}
+
+function handle(files) { [...files].forEach(upload); }
+
+const drop = $("drop");
+$("file").onchange = (e) => { handle(e.target.files); e.target.value = ""; };
+["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => handle(e.dataTransfer.files));
+window.addEventListener("paste", (e) => { const f = [...e.clipboardData.files]; if (f.length) handle(f); });
+
+function loadHistory() {
+  onValue(query(dRef(db, "uploads"), orderByChild("createdAt"), limitToLast(30)), (snap) => {
+    const rows = [];
+    snap.forEach((c) => { rows.push(c.val()); });
+    const box = $("history");
+    box.innerHTML = "";
+    rows.reverse().forEach((r) => {
+      const el = card(null, r.url, r.type);
+      finish(el, r.url, r.name, fmtSize(r.size) + " · " + new Date(r.createdAt).toLocaleString("tr-TR"));
+      box.append(el);
+    });
+    if (!rows.length) box.innerHTML = '<p class="sub">Henüz bir şey yok.</p>';
+  });
+}
+</script>
+</body>
+</html>
