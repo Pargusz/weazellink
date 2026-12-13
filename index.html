@@ -157,11 +157,10 @@ function upload(file) {
   xhr.send(form);
 }
 
-// Videoları her oynatıcıda açılan H.264/AAC formatına çevirt (HEVC'de görüntü siyah kalıyor)
+// FiveM'in tarayıcısı MP4 (H.264/HEVC) görüntüsünü çözemiyor: videoları WebM (VP9 + Opus) olarak ver
 function playable(url) {
-  return url.includes("/video/upload/") && !url.includes("/vc_h264")
-    ? url.replace("/video/upload/", "/video/upload/vc_h264,ac_aac/")
-    : url;
+  const m = url.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/video\/upload\/)(?:.*?\/)?(v\d+\/[^.]+)\.\w+$/);
+  return m ? `${m[1]}vc_vp9,ac_opus/${m[2]}.webm` : url;
 }
 
 function handle(files) { [...files].forEach(upload); }
