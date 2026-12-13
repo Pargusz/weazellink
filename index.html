@@ -144,7 +144,8 @@ function upload(file) {
       el.querySelector(".meta").textContent = "Hata: " + (res.error?.message || xhr.status);
       return;
     }
-    const url = res.secure_url;
+    const url = playable(res.secure_url);
+    if (isVideo) fetch(url, { headers: { Range: "bytes=0-0" } }).catch(() => {}); // dönüştürmeyi şimdiden başlat
     finish(el, url, file.name, fmtSize(file.size) + " · yüklendi");
     await navigator.clipboard?.writeText(url).catch(() => {});
     status("Yüklendi, link panoya kopyalandı.");
@@ -154,6 +155,13 @@ function upload(file) {
     }).catch((e) => console.warn("Kayıt hatası", e));
   };
   xhr.send(form);
+}
+
+// Videoları her oynatıcıda açılan H.264/AAC formatına çevirt (HEVC'de görüntü siyah kalıyor)
+function playable(url) {
+  return url.includes("/video/upload/") && !url.includes("/vc_h264")
+    ? url.replace("/video/upload/", "/video/upload/vc_h264,ac_aac/")
+    : url;
 }
 
 function handle(files) { [...files].forEach(upload); }
@@ -172,8 +180,9 @@ function loadHistory() {
     const box = $("history");
     box.innerHTML = "";
     rows.reverse().forEach((r) => {
-      const el = card(null, r.url, r.type);
-      finish(el, r.url, r.name, fmtSize(r.size) + " · " + new Date(r.createdAt).toLocaleString("tr-TR"));
+      const url = playable(r.url);
+      const el = card(null, url, r.type);
+      finish(el, url, r.name, fmtSize(r.size) + " · " + new Date(r.createdAt).toLocaleString("tr-TR"));
       box.append(el);
     });
     if (!rows.length) box.innerHTML = '<p class="sub">Henüz bir şey yok.</p>';
